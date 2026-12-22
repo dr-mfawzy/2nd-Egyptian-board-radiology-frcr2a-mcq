@@ -159,6 +159,7 @@ if (fs.existsSync(filesDir)) {
 }
 
 // catalog
+const notesPageRe = /^notes\/[A-Za-z0-9][A-Za-z0-9._-]*\.html$/;
 for (const b of catalog) {
   for (const field of ['questionIndices', 'directQuestionIndices', 'removedQuestionIndices']) {
     const arr = b[field] || [];
@@ -167,6 +168,22 @@ for (const b of catalog) {
     if (new Set(arr).size !== arr.length) warn(`catalog "${b.title}" ${field}: contains duplicate indices`);
   }
   for (const p of b.pdfs || []) {
+    if (p && typeof p === 'object' && typeof p.url === 'string' && p.url.startsWith('notes/')) {
+      if (!notesPageRe.test(p.url) || p.url.includes('..') || p.url.includes('\\')) {
+        err(`catalog "${b.title}" has an unsafe notes page url: ${p.url}`);
+      } else {
+        const notesFile = path.join(siteDir, p.url);
+        if (!fs.existsSync(notesFile) || fs.statSync(notesFile).size === 0) {
+          err(`catalog "${b.title}" references a missing or empty notes page: ${p.url}`);
+        } else {
+          const notesHtml = fs.readFileSync(notesFile, 'utf8');
+          if (!/<meta http-equiv="Content-Security-Policy" content="[^"]+">/i.test(notesHtml)) {
+            err(`notes page is missing a CSP meta tag: ${p.url}`);
+          }
+        }
+      }
+      continue;
+    }
     const nm = typeof p === 'string' ? p : p && p.name;
     if (nm && !bookNames.has(nm)) err(`catalog "${b.title}" references a PDF not in data.books: ${nm}`);
   }
