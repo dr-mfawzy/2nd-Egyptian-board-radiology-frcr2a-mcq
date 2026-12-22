@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Validates site/index.html before deployment:
-//  - CSP meta tag exists and its hashes match the inline scripts/styles
+// Validates the site before deployment:
+//  - CSP meta tags exist in index.html and 404.html and their hashes match the inline scripts/styles
+//  - required static assets exist and local references resolve
+//  - no private contact references (Telegram) appear in published site files
 //  - embedded question data is well-formed (answers exist in options, etc.)
 //  - every PDF listed in the page exists in site/files/
 //  - catalog indices and table-of-contents titles are valid
@@ -29,6 +31,50 @@ if (!metaMatch) {
     err('CSP hashes are out of date. Run: node scripts/inject-csp.mjs');
   }
 }
+const notFoundFile = path.join(siteDir, '404.html');
+if (!fs.existsSync(notFoundFile)) {
+  err('site/404.html is missing');
+} else {
+  const html404 = fs.readFileSync(notFoundFile, 'utf8').replace(/\r\n/g, '\n');
+  const meta404 = html404.match(CSP_META_RE);
+  if (!meta404) {
+    err('404.html CSP meta tag is missing. Run: node scripts/inject-csp.mjs');
+  } else {
+    const expected404 = computeCsp(html404.replace(CSP_META_RE, ''));
+    if (meta404[0] !== `<meta http-equiv="Content-Security-Policy" content="${expected404}">`) {
+      err('404.html CSP hashes are out of date. Run: node scripts/inject-csp.mjs');
+    }
+  }
+}
+
+// ---------- Static assets & local references ----------
+for (const rel of ['style.css', 'theme.js', 'favicon.svg', 'apple-touch-icon.png', 'og-image.jpg', '404.html', 'robots.txt', 'sitemap.xml']) {
+  const f = path.join(siteDir, rel);
+  if (!fs.existsSync(f) || fs.statSync(f).size === 0) err(`required site asset missing or empty: site/${rel}`);
+}
+for (const m of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+  const ref = m[1].split('#')[0].split('?')[0];
+  if (!ref || /^(?:https?:|data:|mailto:|tel:)/i.test(ref) || ref.startsWith('//')) continue;
+  if (!fs.existsSync(path.join(siteDir, decodeURIComponent(ref)))) err(`index.html references a missing local file: ${ref}`);
+}
+
+// ---------- Private contact leak guard ----------
+const TEXT_EXT = new Set(['.html', '.css', '.js', '.mjs', '.svg', '.txt', '.xml', '.md', '.json']);
+const scanDir = (dir) => {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if (ent.name.toLowerCase() !== 'files') scanDir(full);
+      continue;
+    }
+    if (!TEXT_EXT.has(path.extname(ent.name).toLowerCase())) continue;
+    const text = fs.readFileSync(full, 'utf8');
+    if (/telegram|t\.me\//i.test(text)) {
+      err(`private contact reference (Telegram) found in site/${path.relative(siteDir, full).replace(/\\/g, '/')}`);
+    }
+  }
+};
+scanDir(siteDir);
 
 // ---------- Embedded data ----------
 const dm = html.match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);

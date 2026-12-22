@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://dr-mfawzy.github.io/2nd-Egyptian-board-radiology-frcr2a-mcq/sitemap.xml
